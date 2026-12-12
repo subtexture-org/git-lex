@@ -119,18 +119,35 @@ impl Described {
 }
 
 /// What a request to `method path` needs of the store it names: the two
-/// names and the need. None for a path that names no store.
-pub fn need_of(method: &axum::http::Method, path: &str) -> Option<(String, String, Need)> {
-    let mut parts = path.trim_matches('/').split('/');
-    if parts.next() != Some("git-lex") {
-        return None;
+/// names and the need. `Ok(None)` for a path that names no store.
+///
+/// The names are judged as the handler will see them: each segment is
+/// percent-decoded the way axum's `Path` decodes it, so `sp%61ce` is judged
+/// as `space`. A segment that does not decode to UTF-8, or decodes to a
+/// slash, is refused here rather than passed on unjudged.
+pub fn need_of(method: &axum::http::Method, path: &str) -> Result<Option<(String, String, Need)>, String> {
+    let mut parts = Vec::new();
+    for raw in path.trim_matches('/').split('/') {
+        let decoded = percent_encoding::percent_decode_str(raw)
+            .decode_utf8()
+            .map_err(|_| format!("the path segment {raw:?} does not decode to UTF-8"))?;
+        if decoded.contains('/') {
+            return Err(format!("the path segment {raw:?} decodes to a name with a slash in it"));
+        }
+        parts.push(decoded.into_owned());
     }
-    let (org, store) = (parts.next()?, parts.next()?);
-    let rest: Vec<&str> = parts.collect();
+    let mut parts = parts.into_iter();
+    if parts.next().as_deref() != Some("git-lex") {
+        return Ok(None);
+    }
+    let (Some(org), Some(store)) = (parts.next(), parts.next()) else {
+        return Ok(None);
+    };
+    let rest: Vec<String> = parts.collect();
     let writes = *method == axum::http::Method::DELETE
-        || (*method == axum::http::Method::POST && rest.last() == Some(&"sync"))
+        || (*method == axum::http::Method::POST && rest.last().map(String::as_str) == Some("sync"))
         || !matches!(*method, axum::http::Method::GET | axum::http::Method::POST | axum::http::Method::HEAD | axum::http::Method::OPTIONS);
-    Some((org.to_string(), store.to_string(), if writes { Need::Write } else { Need::Read }))
+    Ok(Some((org, store, if writes { Need::Write } else { Need::Read })))
 }
 
 #[cfg(test)]
@@ -140,7 +157,7 @@ mod tests {
 
     #[test]
     fn a_route_reads_unless_it_syncs_or_deletes() {
-        let need = |m: Method, p: &str| need_of(&m, p).map(|(o, s, n)| (o, s, n));
+        let need = |m: Method, p: &str| need_of(&m, p).unwrap();
         let on = |n| Some(("sq".to_string(), "ann".to_string(), n));
         assert_eq!(need(Method::GET, "/git-lex/sq/ann/sparql"), on(Need::Read));
         assert_eq!(need(Method::POST, "/git-lex/sq/ann/sparql"), on(Need::Read));
@@ -154,6 +171,20 @@ mod tests {
         for p in ["/git-lex/health", "/git-lex/stores", "/git-lex/whoami", "/other/sq/ann"] {
             assert_eq!(need(Method::GET, p), None, "{p}");
         }
+    }
+
+    #[test]
+    fn names_are_judged_as_the_handler_decodes_them() {
+        let need = |m: Method, p: &str| need_of(&m, p);
+        let on = |n| Ok(Some(("sq".to_string(), "ann".to_string(), n)));
+        assert_eq!(need(Method::GET, "/git-lex/sq/%61nn/sparql"), on(Need::Read));
+        assert_eq!(need(Method::GET, "/git-lex/%73q/ann/sparql"), on(Need::Read));
+        assert_eq!(need(Method::POST, "/git-lex/sq/ann/sy%6Ec"), on(Need::Write));
+        assert_eq!(need(Method::GET, "/git-%6Cex/sq/ann/sparql"), on(Need::Read));
+        // Refused, not passed on unjudged.
+        assert!(need(Method::GET, "/git-lex/sq/a%2Fnn/sparql").is_err());
+        assert!(need(Method::GET, "/git-lex/sq/a%2fnn/sparql").is_err());
+        assert!(need(Method::GET, "/git-lex/sq/%FFann/sparql").is_err());
     }
 
     fn described(visibility: tessera::Visibility, readable_by: &[&str]) -> Described {

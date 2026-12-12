@@ -402,8 +402,10 @@ fn caller_of(headers: &HeaderMap) -> Result<Option<tessera::Caller>, Box<Respons
 /// a route added later is covered without being remembered.
 async fn permitted(State(d): State<Arc<Daemon>>, req: Request, next: Next) -> Response {
     use super::access::{auth_mode, need_of, Described};
-    let Some((org, store, need)) = need_of(req.method(), req.uri().path()) else {
-        return next.run(req).await;
+    let (org, store, need) = match need_of(req.method(), req.uri().path()) {
+        Ok(Some(named)) => named,
+        Ok(None) => return next.run(req).await,
+        Err(why) => return err(StatusCode::BAD_REQUEST, why),
     };
     let caller = match caller_of(req.headers()) {
         Ok(c) => c,
@@ -846,6 +848,26 @@ mod local_only_tests {
             let r = send("POST", "/git-lex/sq/abc/sparql", Some("127.0.0.1:7880"), Some(o)).await;
             assert_eq!(r.status(), StatusCode::FORBIDDEN, "{o}");
             assert!(acao(&r).is_none());
+        }
+    }
+
+    /// The gate's names must be the names the handler is given: whatever
+    /// axum's `Path` decodes a request to, `need_of` judges the same.
+    #[tokio::test]
+    async fn the_gate_and_the_handler_see_the_same_names() {
+        let echo = Router::new().route(
+            "/git-lex/{q}/{u}/sparql",
+            get(|AxPath((q, u)): AxPath<(String, String)>| async move { format!("{q}/{u}") }),
+        );
+        for path in ["/git-lex/sq/ann/sparql", "/git-lex/sq/%61nn/sparql", "/git-lex/%73%71/a%6En/sparql"] {
+            let r = echo
+                .clone()
+                .oneshot(axum::http::Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let body = axum::body::to_bytes(r.into_body(), 1024).await.unwrap();
+            let (org, store, _) = super::super::access::need_of(&Method::GET, path).unwrap().unwrap();
+            assert_eq!(String::from_utf8_lossy(&body), format!("{org}/{store}"), "{path}");
         }
     }
 

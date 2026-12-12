@@ -940,6 +940,7 @@ dependencies = [
  "git2",
  "libc",
  "oxigraph",
+ "percent-encoding",
  "rudof_rdf",
  "serde",
  "serde_json",
