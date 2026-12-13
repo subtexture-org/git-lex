@@ -1,0 +1,64 @@
+[package]
+name = "git-lex"
+version = "0.0.1"
+edition = "2024"
+description = "Git extensions for knowledge graphs"
+license = "Unlicense"
+repository = "https://github.com/subtexture-org/git-lex"
+
+[lib]
+name = "git_lex"
+path = "src/lib.rs"
+
+[[bin]]
+name = "git-lex"
+path = "src/main.rs"
+
+[[bin]]
+name = "gitlexd"
+path = "src/bin/gitlexd.rs"
+
+[dependencies]
+aho-corasick = "1.1"
+libc = "0.2"
+clap = { version = "4", features = ["derive", "wrap_help"] }
+clap_mangen = "0.2"
+oxigraph = { version = "0.5.6", features = ["rdf-12"] }
+# The parser oxigraph itself uses; here to print a saved query back as one line.
+spargebra = { version = "0.4", features = ["sparql-12"] }
+# The stack's shared query preparation (m4xx): ontology rewriting and names.
+calamus = { git = "https://github.com/subtexture-org/calamus", tag = "v0.2.0", features = ["turtle"] }
+# The stack's shared check of who is asking and what they may read (tr1pl3x).
+tessera = { git = "https://github.com/subtexture-org/tessera", tag = "v0.2.0" }
+git2 = { version = "0.20", default-features = false, features = ["vendored-openssl"] }
+serde_yaml = "0.9"
+toml = "0.9"
+sha2 = "0.10"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# rudof family — always install with `cargo install --path . --locked`.
+# The 0.2.x series has known sibling-crate API coupling where one patch
+# version of shacl_ast/shacl_validation may not match a freshly-resolved
+# prefixmap or iri_s. Pinning a few crates only relocates the failure to
+# a sibling; pinning every sibling is unmaintainable. The lockfile is the
+# correct source of compatibility truth. README documents --locked.
+shacl_validation = ">=0.2.8, <0.3"
+shacl_ir = "0.2"
+shacl_rdf = "0.2"
+rudof_rdf = "0.2"
+sparql_service = "0.2"
+tree-sitter = "0.26"
+tree-sitter-md = { version = "0.5", features = ["parser"] }
+axum = "0.8"
+form_urlencoded = "1"
+percent-encoding = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+# The git-lex command line talking to gitlexd on localhost: blocking, no TLS.
+ureq = { version = "3", default-features = false, features = ["json"] }
+ssh-key = { version = "0.6", default-features = false, features = ["ed25519", "std"] }
+ed25519-dalek = "2"
+base64 = "0.22"
+getrandom = "0.2"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
