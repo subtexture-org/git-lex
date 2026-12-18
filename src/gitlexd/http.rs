@@ -297,7 +297,9 @@ fn soul_json(s: &Soul) -> serde_json::Value {
         "base": crate::store_root_at(&s.path),
         "folder": s.path.display().to_string(),
         "as_of": { "commit": st.synced_to, "syncing": st.syncing },
-        "name": s.name,
+        // Read with the two names above, so a renamed store shows its new
+        // label at once.
+        "name": y.name,
         "synced_to": st.synced_to,
         "syncing": st.syncing,
         "last_error": st.last_error,

@@ -49,7 +49,6 @@ pub struct SoulStatus {
 pub struct Soul {
     pub genesis: String,
     pub path: PathBuf,
-    pub name: Option<String>,
     /// None when the store does not exist yet (never synced) or is closed
     /// for a running sync.
     pub store: Arc<RwLock<Option<Store>>>,
@@ -67,13 +66,12 @@ pub struct Soul {
 }
 
 impl Soul {
-    fn new(genesis: String, path: PathBuf, name: Option<String>, store: Option<Store>, open_error: Option<String>) -> Soul {
+    fn new(genesis: String, path: PathBuf, store: Option<Store>, open_error: Option<String>) -> Soul {
         let (completed_tx, completed_rx) = watch::channel(0);
         let synced_to = store.as_ref().and_then(crate::sync::synced_marker);
         Soul {
             genesis,
             path,
-            name,
             store: Arc::new(RwLock::new(store)),
             status: Mutex::new(SoulStatus { synced_to, open_error, ..SoulStatus::default() }),
             wake: Notify::new(),
@@ -220,7 +218,6 @@ impl Daemon {
             ));
             return None;
         }
-        let name = crate::RepoYml::load(&path).name;
         let (store, open_error) = match open_existing(&path) {
             Ok(s) => (s, None),
             Err(e) => {
@@ -228,7 +225,7 @@ impl Daemon {
                 (None, Some(e))
             }
         };
-        let soul = Arc::new(Soul::new(genesis, path, name, store, open_error));
+        let soul = Arc::new(Soul::new(genesis, path, store, open_error));
         souls.push(Arc::clone(&soul));
         Some(soul)
     }
