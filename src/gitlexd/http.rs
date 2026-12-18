@@ -1,4 +1,4 @@
-//! gitlexd's HTTP interface. Everything is under localhost:PORT.
+//! gitlexd's HTTP interface. Everything is under localhost at its port.
 //!
 //! | `GET`/`POST /git-lex/<squad>/<username>/sparql` | W3C SPARQL protocol over that store |
 //! | `GET /git-lex/<squad>/<username>/info`          | synced-to commit, sync in flight, counts, graphs |
@@ -492,7 +492,7 @@ async fn health(State(d): State<Arc<Daemon>>) -> Json<serde_json::Value> {
         "pid": std::process::id(),
         "version": env!("CARGO_PKG_VERSION"),
         "uptime_secs": d.started.elapsed().as_secs(),
-        "port": super::PORT,
+        "port": super::port(),
         "stores": d.souls().len(),
         "syncing": d.souls().iter().filter(|s| s.status().syncing).count(),
     }))
@@ -649,7 +649,7 @@ pub fn router(d: Arc<Daemon>) -> Router {
 /// DNS rebinding: an outside website that points its own domain name at
 /// 127.0.0.1 still sends its own name as the Host, and gets nothing.
 fn is_local_host(host: &str) -> bool {
-    let port = super::PORT;
+    let port = super::port();
     [format!("127.0.0.1:{port}"), format!("localhost:{port}"), format!("[::1]:{port}")]
         .iter()
         .any(|h| h == host)
@@ -694,7 +694,7 @@ async fn local_only(req: Request, next: Next) -> Response {
         .unwrap_or("")
         .to_string();
     if !is_local_host(&host) {
-        let port = super::PORT;
+        let port = super::port();
         return (
             StatusCode::FORBIDDEN,
             format!(
@@ -795,11 +795,13 @@ mod local_only_tests {
 
     async fn send(method: &str, path: &str, host: Option<&str>, origin: Option<&str>) -> Response {
         let mut b = axum::http::Request::builder().method(method).uri(path);
+        // PORT stands for the port this process takes as gitlexd's.
+        let port = super::super::port().to_string();
         if let Some(h) = host {
-            b = b.header(header::HOST, h);
+            b = b.header(header::HOST, h.replace("PORT", &port));
         }
         if let Some(o) = origin {
-            b = b.header(header::ORIGIN, o);
+            b = b.header(header::ORIGIN, o.replace("PORT", &port));
         }
         app().oneshot(b.body(Body::empty()).unwrap()).await.unwrap()
     }
@@ -816,27 +818,29 @@ mod local_only_tests {
         for o in ["null", "http://evil.com", "http://localhost.evil.com", "http://127.0.0.1.nip.io:80", "http://localhost:", "http://localhost:80x", "file://", "http://[::1]x", "ftp://localhost"] {
             assert!(!is_local_origin(o), "{o} should not be local");
         }
-        assert!(is_local_host("127.0.0.1:7880") && is_local_host("localhost:7880") && is_local_host("[::1]:7880"));
-        assert!(!is_local_host("evil.com:7880") && !is_local_host("127.0.0.1") && !is_local_host(""));
+        let p = super::super::port();
+        assert!(is_local_host(&format!("127.0.0.1:{p}")) && is_local_host(&format!("localhost:{p}")) && is_local_host(&format!("[::1]:{p}")));
+        assert!(!is_local_host(&format!("evil.com:{p}")) && !is_local_host("127.0.0.1") && !is_local_host(""));
+        assert!(!is_local_host(&format!("127.0.0.1:{}", p.wrapping_add(1))));
     }
 
     #[tokio::test]
     async fn programs_without_an_origin_pass_unchanged() {
-        let r = send("GET", "/git-lex/health", Some("127.0.0.1:7880"), None).await;
+        let r = send("GET", "/git-lex/health", Some("127.0.0.1:PORT"), None).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert!(acao(&r).is_none());
     }
 
     #[tokio::test]
     async fn a_localhost_page_may_read() {
-        let r = send("GET", "/git-lex/health", Some("127.0.0.1:7880"), Some("http://localhost:5173")).await;
+        let r = send("GET", "/git-lex/health", Some("127.0.0.1:PORT"), Some("http://localhost:5173")).await;
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(acao(&r), Some("http://localhost:5173"));
     }
 
     #[tokio::test]
     async fn the_browser_preflight_is_answered() {
-        let r = send("OPTIONS", "/git-lex/sq/abc/sparql", Some("localhost:7880"), Some("http://127.0.0.1:8000")).await;
+        let r = send("OPTIONS", "/git-lex/sq/abc/sparql", Some("localhost:PORT"), Some("http://127.0.0.1:8000")).await;
         assert_eq!(r.status(), StatusCode::NO_CONTENT);
         assert_eq!(acao(&r), Some("http://127.0.0.1:8000"));
         assert_eq!(r.headers().get(header::ACCESS_CONTROL_ALLOW_METHODS).unwrap(), "GET, POST");
@@ -845,7 +849,7 @@ mod local_only_tests {
     #[tokio::test]
     async fn other_websites_are_refused_before_any_route_runs() {
         for o in ["http://evil.com", "null"] {
-            let r = send("POST", "/git-lex/sq/abc/sparql", Some("127.0.0.1:7880"), Some(o)).await;
+            let r = send("POST", "/git-lex/sq/abc/sparql", Some("127.0.0.1:PORT"), Some(o)).await;
             assert_eq!(r.status(), StatusCode::FORBIDDEN, "{o}");
             assert!(acao(&r).is_none());
         }
@@ -874,7 +878,7 @@ mod local_only_tests {
     #[tokio::test]
     async fn a_request_addressed_elsewhere_is_refused() {
         // DNS rebinding: an outside domain pointed at 127.0.0.1 keeps its own Host.
-        let r = send("GET", "/git-lex/health", Some("rebind.evil.com:7880"), Some("http://rebind.evil.com:7880")).await;
+        let r = send("GET", "/git-lex/health", Some("rebind.evil.com:PORT"), Some("http://rebind.evil.com:PORT")).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN);
         let r = send("GET", "/git-lex/health", None, None).await;
         assert_eq!(r.status(), StatusCode::FORBIDDEN);

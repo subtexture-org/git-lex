@@ -18,10 +18,18 @@ gitlexd restart   # stop any other gitlexd on this machine, then run in this ter
 gitlexd stop      # stop every gitlexd on this machine
 ```
 
-No flags and no configuration file. The repositories come from
-`~/.lex/repos.json`, which every git-lex command writes for the repository
-it runs in; the port is 7880; the log is `~/.lex/logs/gitlexd.log`. There
-is no launchd job.
+No flags. The repositories come from `~/.lex/repos.json`, which every
+git-lex command writes for the repository it runs in; the port is 7401,
+or whatever `gitlex` names under `[ports]` in
+`~/.config/subtexture/config.toml` (the command line reads the same
+setting, so it always finds gitlexd); the log is `~/.lex/logs/gitlexd.log`.
+gitlexd reads the port when it starts, so a changed port takes hold at its
+next restart. There is no launchd job.
+
+```toml
+[ports]
+gitlex = 7401
+```
 
 A repository listed in `~/.config/subtexture/stores.toml`, the list the
 whole Subtexture stack shares, is held as well. `git lex init` adds the
@@ -70,7 +78,7 @@ No restart.
 
 ## HTTP interface
 
-All under `http://127.0.0.1:7880`. A store is named by the two names in its
+All under `http://127.0.0.1:7401` (or the port set under `[ports]`). A store is named by the two names in its
 repository's `.lex/repo.yml`: `squad` and `username`. A repository without
 them is listed but cannot be addressed until it has both.
 
@@ -88,7 +96,7 @@ them is listed but cannot be addressed until it has both.
 | `GET /git-lex/whoami` | Who gitlexd takes the caller to be, from the `Authorization: Bearer` token it sent (the one `git lex identity token` prints). `git lex query` sends it on every query. `enforcing` says whether the answer decides what the caller may do; see "Who may ask". |
 
 ```bash
-curl -X POST http://127.0.0.1:7880/git-lex/mysquad/alice/sparql \
+curl -X POST http://127.0.0.1:7401/git-lex/mysquad/alice/sparql \
   -H "Content-Type: application/sparql-query" \
   --data "SELECT * WHERE { ?s ?p ?o } LIMIT 10"
 ```
@@ -114,8 +122,8 @@ Everything else is refused with `403` before any route runs:
 
 - a page from any other website, so a site on the internet cannot read a
   soul or start a sync through your browser;
-- a request addressed to any name other than `127.0.0.1:7880`,
-  `localhost:7880` or `[::1]:7880`, which stops an outside domain that
+- a request addressed to any name other than `127.0.0.1`, `localhost` or
+  `[::1]` at gitlexd's own port, which stops an outside domain that
   points itself at 127.0.0.1.
 
 Programs that are not browsers (curl, `git lex query`, git-lex-ui's server)

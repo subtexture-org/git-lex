@@ -7,7 +7,7 @@
 //!   gitlexd status   say whether one is running and what it holds
 //!
 //! No flags, no config file. The souls come from `~/.lex/repos.json`, which
-//! every git-lex run writes; the port is fixed (git_lex::gitlexd::PORT); the
+//! every git-lex run writes; the port is fixed (git_lex::gitlexd::port()); the
 //! log is `~/.lex/logs/gitlexd.log`. Process control follows pand: a
 //! terminal starts the daemon and owns it, there is no launchd job (a job
 //! that restarts the daemon can leave two running at once; per goodlux),
@@ -110,13 +110,13 @@ fn is_worker(pid: u32) -> bool {
 }
 
 /// Take the port. This is the one lock: the operating system lets exactly
-/// one process listen on 127.0.0.1:7880, so whoever binds it is the
+/// one process listen on 127.0.0.1 at its port, so whoever binds it is the
 /// gitlexd, and any other copy — started by a terminal or by a
 /// `git lex query` that found nothing running — exits here without ever
 /// opening a store. After `stop` the port can take a moment to free, so a
 /// start that just stopped the others retries for two seconds.
 fn bind_port(after_stop: bool) -> Option<std::net::TcpListener> {
-    let addr = format!("127.0.0.1:{}", gitlexd::PORT);
+    let addr = format!("127.0.0.1:{}", gitlexd::port());
     let tries = if after_stop { 20 } else { 1 };
     let mut last = None;
     for _ in 0..tries {
@@ -133,7 +133,7 @@ fn bind_port(after_stop: bool) -> Option<std::net::TcpListener> {
     if pids.is_empty() {
         eprintln!("gitlexd: cannot listen on {addr}: {e}");
         eprintln!("  no gitlexd process exists, so something else holds the port (an old git-lex-serve?).");
-        eprintln!("  lsof -nP -iTCP:{} -sTCP:LISTEN   shows what.", gitlexd::PORT);
+        eprintln!("  lsof -nP -iTCP:{} -sTCP:LISTEN   shows what.", gitlexd::port());
         return None;
     }
     let who = pids.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ");

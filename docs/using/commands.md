@@ -75,7 +75,7 @@ from it. A soul gets its key at `init`.
 
 ## gitlexd
 
-`gitlexd` is the local service that holds each repository's store, syncs on commits, and answers SPARQL over HTTP on port 7880.
+`gitlexd` is the local service that holds each repository's store, syncs on commits, and answers SPARQL over HTTP on port 7401 (set by `[ports] gitlex` in `~/.config/subtexture/config.toml`).
 
 | Command | What it does |
 |---|---|
