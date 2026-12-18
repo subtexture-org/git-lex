@@ -64,6 +64,19 @@ pub fn base_url() -> String {
     format!("http://127.0.0.1:{}", port())
 }
 
+/// `~/.lex` — the machine-level git-lex directory the registry lives in.
+pub fn lex_home() -> Option<PathBuf> {
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+        .map(|h| PathBuf::from(h).join(".lex"))
+}
+
+/// `~/.lex/logs/gitlexd.log`, appended across starts.
+pub fn log_path() -> Option<PathBuf> {
+    lex_home().map(|h| h.join("logs").join("gitlexd.log"))
+}
+
 #[cfg(test)]
 mod port_tests {
     use super::*;
@@ -85,17 +98,4 @@ mod port_tests {
             assert!(port_in(bad).is_err(), "{bad}");
         }
     }
-}
-
-/// `~/.lex` — the machine-level git-lex directory the registry lives in.
-pub fn lex_home() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok()
-        .map(|h| PathBuf::from(h).join(".lex"))
-}
-
-/// `~/.lex/logs/gitlexd.log`, appended across starts.
-pub fn log_path() -> Option<PathBuf> {
-    lex_home().map(|h| h.join("logs").join("gitlexd.log"))
 }
