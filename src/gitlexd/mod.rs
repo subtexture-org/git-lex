@@ -25,21 +25,36 @@ pub const DEFAULT_PORT: u16 = 7401;
 /// line reaches it at: `[ports] gitlex` (or `git-lex`) in the stack's
 /// `config.toml`, else [`DEFAULT_PORT`]. Read once per process, so a
 /// running gitlexd keeps its port until it is restarted.
+///
+/// A configuration that is there but cannot be read, or names a value
+/// that is not a port, ends the process: the other daemons of the stack
+/// refuse the same file, and a gitlexd on the default port would be one
+/// nothing else is looking for.
 pub fn port() -> u16 {
     static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
     *PORT.get_or_init(|| {
-        let Ok(paths) = tessera::SubtexturePaths::from_env() else {
-            return DEFAULT_PORT;
-        };
-        let file = paths.global_config_file();
-        match std::fs::read_to_string(&file) {
-            Ok(text) => port_in(&text).unwrap_or_else(|why| {
-                eprintln!("warning: {}: {why}; using port {DEFAULT_PORT}", file.display());
-                DEFAULT_PORT
-            }),
-            Err(_) => DEFAULT_PORT,
-        }
+        let found = tessera::SubtexturePaths::from_env()
+            .map_err(|e| format!("cannot find the stack's config.toml: {e}"))
+            .and_then(|paths| {
+                let file = paths.global_config_file();
+                port_from(std::fs::read_to_string(&file)).map_err(|why| format!("{}: {why}", file.display()))
+            });
+        found.unwrap_or_else(|why| {
+            eprintln!("git-lex: {why}");
+            eprintln!("  set [ports] gitlex to a port from 1 to 65535, or remove it for the default, {DEFAULT_PORT}.");
+            std::process::exit(2);
+        })
     })
+}
+
+/// The port for what reading `config.toml` gave: no file is the default,
+/// and a file that could not be read is an error, as a bad value in it is.
+fn port_from(read: std::io::Result<String>) -> Result<u16, String> {
+    match read {
+        Ok(text) => port_in(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DEFAULT_PORT),
+        Err(e) => Err(format!("cannot be read: {e}")),
+    }
 }
 
 /// The port `[ports]` names for gitlexd in this `config.toml` text, or
@@ -97,5 +112,14 @@ mod port_tests {
         for bad in ["[ports]\ngitlex = 0\n", "[ports]\ngitlex = 70000\n", "[ports]\ngitlex = \"7401\"\n", "[ports\n"] {
             assert!(port_in(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_a_missing_file_falls_back_to_the_default() {
+        use std::io::{Error, ErrorKind};
+        assert_eq!(port_from(Err(Error::from(ErrorKind::NotFound))), Ok(DEFAULT_PORT));
+        assert!(port_from(Err(Error::from(ErrorKind::PermissionDenied))).is_err());
+        assert!(port_from(Ok("[ports]\ngitlex = 0\n".into())).is_err());
+        assert_eq!(port_from(Ok("[ports]\ngitlex = 7880\n".into())), Ok(7880));
     }
 }

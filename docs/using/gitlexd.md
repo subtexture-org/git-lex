@@ -31,6 +31,10 @@ next restart. There is no launchd job.
 gitlex = 7401
 ```
 
+If the file is there but cannot be read, or the value is not a port,
+gitlexd and `git lex` stop with a message that names the file. They do not
+fall back to 7401, because the rest of the stack refuses the same file.
+
 A repository listed in `~/.config/subtexture/stores.toml`, the list the
 whole Subtexture stack shares, is held as well. `git lex init` adds the
 repository to both lists, and `git lex uninit` takes it out of both.
