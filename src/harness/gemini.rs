@@ -73,7 +73,7 @@ pub fn sync_all(root: &Path) {
 /// Sync all skills from {Namespace}/Skill/ into .agents/skills/.
 /// Each {Namespace}/Skill/{name}.md gets transformed into .agents/skills/{name}/SKILL.md
 /// with Antigravity frontmatter derived from soul frontmatter.
-fn sync_skills(root: &Path) {
+pub(crate) fn sync_skills(root: &Path) {
     let target_dir = root.join(".agents").join("skills");
 
     // Find Skill/ under any namespace folder (e.g., Soul/Skill/)
