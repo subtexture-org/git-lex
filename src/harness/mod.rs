@@ -18,6 +18,7 @@
 
 pub mod claude;
 pub mod gemini;
+pub mod qwen;
 
 use std::path::Path;
 
@@ -33,6 +34,7 @@ pub enum Substrate {
     Claude,
     Hermes,
     Gemini,
+    Qwen,
 }
 
 impl Substrate {
@@ -43,6 +45,7 @@ impl Substrate {
             "claude" | "claude-code" => Some(Substrate::Claude),
             "hermes" => Some(Substrate::Hermes),
             "gemini" | "antigravity" => Some(Substrate::Gemini),
+            "qwen" | "qwen-code" => Some(Substrate::Qwen),
             _ => None,
         }
     }
@@ -53,6 +56,7 @@ impl Substrate {
             Substrate::Claude => "claude",
             Substrate::Hermes => "hermes",
             Substrate::Gemini => "gemini",
+            Substrate::Qwen => "qwen",
         }
     }
 
@@ -76,6 +80,10 @@ impl Substrate {
                     || root.join(".gemini").is_dir()
                     || root.join(".antigravity").is_dir()
             }
+            Substrate::Qwen => {
+                root.join(".qwen").is_dir()
+                    || root.join(".qwen").join("settings.json").is_file()
+            }
         }
     }
 
@@ -87,13 +95,19 @@ impl Substrate {
                 eprintln!("harness: hermes adapter not yet implemented (Soul/Skill, Soul/Subagent untouched on the hermes side)");
             }
             Substrate::Gemini => gemini::sync_all(root),
+            Substrate::Qwen => qwen::sync_all(root),
         }
     }
 
     /// Every substrate variant. Used for auto-detect iteration. If you add
     /// a variant above, add it here too.
     fn all() -> &'static [Substrate] {
-        &[Substrate::Claude, Substrate::Hermes, Substrate::Gemini]
+        &[
+            Substrate::Claude,
+            Substrate::Hermes,
+            Substrate::Gemini,
+            Substrate::Qwen,
+        ]
     }
 }
 
@@ -208,6 +222,7 @@ pub fn run_substrate_setup(root: &Path, agent_name: Option<&str>) -> git_lex::Ou
         match substrate {
             Substrate::Claude => claude::setup_substrate_claude(root, &name)?,
             Substrate::Gemini => gemini::setup_substrate_gemini(root, &name),
+            Substrate::Qwen => qwen::setup_substrate_qwen(root, &name)?,
             Substrate::Hermes => {
                 // Per-substrate identity injection not yet implemented.
             }
@@ -245,6 +260,8 @@ mod tests {
         assert_eq!(Substrate::parse("hermes"), Some(Substrate::Hermes));
         assert_eq!(Substrate::parse("gemini"), Some(Substrate::Gemini));
         assert_eq!(Substrate::parse("antigravity"), Some(Substrate::Gemini));
+        assert_eq!(Substrate::parse("qwen"), Some(Substrate::Qwen));
+        assert_eq!(Substrate::parse("qwen-code"), Some(Substrate::Qwen));
         assert_eq!(Substrate::parse("nonsense"), None);
     }
 
