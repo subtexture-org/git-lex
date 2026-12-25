@@ -120,7 +120,6 @@ pub(crate) fn setup_substrate_qwen(root: &Path, agent_name: &str) -> Outcome {
     env.insert("GIT_COMMITTER_EMAIL".to_string(), serde_json::json!(email));
 
     let hooks_dir = qwen_dir.join("hooks");
-    copy_kit_qwen_hooks(root, &hooks_dir);
     reap_orphan_hook_registrations(&mut settings, &hooks_dir);
 
     if let Ok(entries) = fs::read_dir(&hooks_dir) {
@@ -135,7 +134,10 @@ pub(crate) fn setup_substrate_qwen(root: &Path, agent_name: &str) -> Outcome {
                 Ok(None) => continue,
                 Err(msg) => return Err(Failure::new(format!("error: {msg}"))),
             };
-            let cmd = format!(r#"bash "$QWEN_PROJECT_DIR/.qwen/hooks/{name}""#);
+            // Qwen Code replaces `$QWEN_PROJECT_DIR` via shell-quoting before
+            // invoking bash; wrapping it in double quotes would double-quote
+            // paths with spaces.
+            let cmd = format!("bash $QWEN_PROJECT_DIR/.qwen/hooks/{name}");
             if let Err(msg) = register_hook_in_settings(&mut settings, event, &cmd) {
                 return Err(wrong_shape(msg));
             }
@@ -154,35 +156,6 @@ pub(crate) fn setup_substrate_qwen(root: &Path, agent_name: &str) -> Outcome {
              underlying problem (permissions/disk), then re-run `git lex kit-update`.",
             settings_path.display()
         ))),
-    }
-}
-
-/// Copy any kit-shipped hook scripts from `.lex/kit/*/*/harness/.qwen/hooks/`
-/// into `.qwen/hooks/`. Kits opt in by shipping that directory.
-fn copy_kit_qwen_hooks(root: &Path, dst_hooks: &Path) {
-    let lex_kit = git_lex::layout::kits_dir(root);
-    let Ok(orgs) = fs::read_dir(&lex_kit) else {
-        return;
-    };
-    for org_entry in orgs.flatten() {
-        let Ok(kits) = fs::read_dir(org_entry.path()) else {
-            continue;
-        };
-        for kit_entry in kits.flatten() {
-            let src_hooks = kit_entry.path().join("harness").join(".qwen").join("hooks");
-            if !src_hooks.is_dir() {
-                continue;
-            }
-            let _ = fs::create_dir_all(dst_hooks);
-            if let Ok(files) = fs::read_dir(&src_hooks) {
-                for hf in files.flatten() {
-                    if hf.path().is_file() {
-                        let dst = dst_hooks.join(hf.file_name());
-                        let _ = fs::copy(hf.path(), dst);
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -208,9 +181,8 @@ fn hook_event_for(filename: &str) -> Result<Option<&'static str>, String> {
 }
 
 fn managed_hook_basename(command: &str) -> Option<&str> {
-    const PREFIX: &str = r#"bash "$QWEN_PROJECT_DIR/.qwen/hooks/"#;
-    const SUFFIX: &str = r#"""#;
-    let inner = command.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
+    const PREFIX: &str = "bash $QWEN_PROJECT_DIR/.qwen/hooks/";
+    let inner = command.strip_prefix(PREFIX)?;
     if inner.is_empty() || inner.contains('/') || !inner.ends_with(".sh") {
         return None;
     }
@@ -401,19 +373,18 @@ mod tests {
     }
 
     #[test]
-    fn setup_copies_registers_and_reaps_hooks_preserving_hand_authored() {
+    fn setup_registers_exact_command_and_reaps_hooks_preserving_hand_authored() {
         let root = scratch_repo();
-        let kit_hooks = root.join(".lex/kit/org/kit-a/harness/.qwen/hooks");
-        fs::create_dir_all(&kit_hooks).unwrap();
-        fs::write(kit_hooks.join("SessionStart-demo-init.sh"), "#!/bin/sh\n").unwrap();
+        let hooks_dir = root.join(".qwen/hooks");
+        fs::create_dir_all(&hooks_dir).unwrap();
+        fs::write(hooks_dir.join("SessionStart-demo-init.sh"), "#!/bin/sh\n").unwrap();
 
-        fs::create_dir_all(root.join(".qwen")).unwrap();
         fs::write(
             root.join(".qwen/settings.json"),
             serde_json::json!({
                 "hooks": {
                     "Stop": [
-                        {"hooks": [{"type": "command", "command": r#"bash "$QWEN_PROJECT_DIR/.qwen/hooks/Stop-old-gone.sh""#}]},
+                        {"hooks": [{"type": "command", "command": "bash $QWEN_PROJECT_DIR/.qwen/hooks/Stop-old-gone.sh"}]},
                         {"hooks": [{"type": "command", "command": "echo user-hook"}]}
                     ]
                 }
@@ -424,7 +395,6 @@ mod tests {
 
         setup_substrate_qwen(&root, "demo").expect("setup should succeed");
 
-        assert!(root.join(".qwen/hooks/SessionStart-demo-init.sh").is_file());
         let v: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(root.join(".qwen/settings.json")).unwrap())
                 .unwrap();
@@ -436,7 +406,7 @@ mod tests {
         assert_eq!(start_entries.len(), 1);
         assert_eq!(
             start_entries[0]["hooks"][0]["command"],
-            r#"bash "$QWEN_PROJECT_DIR/.qwen/hooks/SessionStart-demo-init.sh""#
+            "bash $QWEN_PROJECT_DIR/.qwen/hooks/SessionStart-demo-init.sh"
         );
         fs::remove_dir_all(&root).ok();
     }
