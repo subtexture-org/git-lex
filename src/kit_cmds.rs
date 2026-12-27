@@ -1297,6 +1297,17 @@ mod engine_gitignore_tests {
     }
 
     #[test]
+    fn qwen_scratch_is_ignored_and_its_config_is_not() {
+        let dir = tmp_repo("qwen-scratch");
+        ensure_engine_gitignore(&dir);
+        let got = fs::read_to_string(dir.join(".gitignore")).unwrap();
+        let lines = block_lines(&got);
+        assert!(lines.contains(&".qwen/tmp/"), "{got}");
+        assert!(!lines.iter().any(|l| *l == ".qwen/" || l.contains("settings")), "{got}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn engine_gitignore_appends_to_existing_blocklist() {
         let dir = tmp_repo("append");
         fs::write(dir.join(".gitignore"), ".lex/oxigraph/\ncustom/\n").unwrap();
@@ -1312,7 +1323,7 @@ mod engine_gitignore_tests {
         let lines = block_lines(&got);
         assert_eq!(
             lines,
-            vec!["_ignore/", ".lex/_ignore/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
+            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
         );
         // .weave/ is not an engine dir — a re-emitted block must NOT
         // reintroduce it.
@@ -1427,7 +1438,7 @@ mod engine_gitignore_tests {
         let lines = block_lines(&got);
         assert_eq!(
             lines,
-            vec!["_ignore/", ".lex/_ignore/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
+            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
         );
         assert!(!got.contains(".weave/"), "retired entry must be dropped on rewrite");
         assert!(got.contains("keepme/"), "content before the block is preserved");
@@ -1444,7 +1455,7 @@ mod engine_gitignore_tests {
         let lines = block_lines(&got);
         assert_eq!(
             lines,
-            vec!["_ignore/", ".lex/_ignore/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
+            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
         );
         assert!(!got.contains(".weave/"));
         assert_eq!(got.matches(ENGINE_GITIGNORE_BEGIN).count(), 1);

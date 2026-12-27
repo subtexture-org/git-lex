@@ -2524,6 +2524,11 @@ const LEX_POCKET_IGNORE: &str = ".lex/_ignore/";
 /// Any folder named `_ignore`, at any depth: every engine's pocket.
 const ANY_POCKET_IGNORE: &str = "_ignore/";
 
+/// Scratch folders a harness writes inside the repo. Qwen Code keeps logs
+/// and briefs in `.qwen/tmp/`; its committed config (`.qwen/settings.json`,
+/// `.qwen/hooks/`) sits beside it and stays tracked.
+const HARNESS_SCRATCH_IGNORE: &[&str] = &[".qwen/tmp/"];
+
 /// The ignore entries to emit for this repo's ACTUAL layout: git-lex's own
 /// pocket first, then each engine at whole-dir or narrow pocket form per the
 /// gate above. Stray files outside a pocket after a flip are committable by
@@ -2537,6 +2542,7 @@ fn engine_ignore_entries(root: &Path) -> Vec<String> {
     // store committed). The named lines stay for readers and
     // for engines whose stores are not yet in a pocket.
     let mut entries = vec![ANY_POCKET_IGNORE.to_string(), LEX_POCKET_IGNORE.to_string()];
+    entries.extend(HARNESS_SCRATCH_IGNORE.iter().map(|e| e.to_string()));
     for e in ENGINE_IGNORE {
         let flipped = match e.legacy {
             None => false,
