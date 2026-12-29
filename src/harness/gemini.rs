@@ -74,7 +74,14 @@ pub fn sync_all(root: &Path) {
 /// Each {Namespace}/Skill/{name}.md gets transformed into .agents/skills/{name}/SKILL.md
 /// with Antigravity frontmatter derived from soul frontmatter.
 pub(crate) fn sync_skills(root: &Path) {
-    let target_dir = root.join(".agents").join("skills");
+    sync_skills_into(root, ".agents/skills", "Gemini");
+}
+
+/// Write every soul and kit skill as `<rel>/<name>/SKILL.md` in the Agent
+/// Skills format, then prune folders whose source is gone. `rel` is the
+/// harness's skills folder; `label` names the harness in messages.
+pub(crate) fn sync_skills_into(root: &Path, rel: &str, label: &str) {
+    let target_dir = root.join(rel);
 
     // Find Skill/ under any namespace folder (e.g., Soul/Skill/)
     let Some(sources) = super::claude::class_sources(root, "Skill") else { return };
@@ -120,15 +127,15 @@ pub(crate) fn sync_skills(root: &Path) {
     let total = synced + failed;
     if failed > 0 {
         eprintln!(
-            "harness: synced {} of {} skill(s) to .agents/skills/ — {} FAILED.",
+            "harness: synced {} of {} skill(s) to {rel}/ — {} FAILED.",
             synced, total, failed
         );
         record_harness_failure(failed);
     } else if synced > 0 {
-        println!("Gemini: synced {} skill(s) to .agents/skills/", synced);
+        println!("{label}: synced {} skill(s) to {rel}/", synced);
     }
 
-    prune_orphan_skill_dirs(root, &target_dir, &source_names);
+    prune_orphan_skill_dirs_in(root, &target_dir, rel, &source_names);
 }
 
 /// Sync all subagents from {Namespace}/Subagent/ into .agents/subagents/.
@@ -248,9 +255,19 @@ fn strip_fm_key(line: &str, key: &str) -> Option<String> {
 /// brought back from history. A folder holding anything never committed is
 /// kept and reported: it may be a skill written by hand in
 /// `.agents/skills/`, and deleting it could not be undone.
+#[cfg(test)]
 fn prune_orphan_skill_dirs(
     root: &Path,
     target_dir: &Path,
+    source_names: &std::collections::HashSet<String>,
+) {
+    prune_orphan_skill_dirs_in(root, target_dir, ".agents/skills", source_names);
+}
+
+fn prune_orphan_skill_dirs_in(
+    root: &Path,
+    target_dir: &Path,
+    rel_dir: &str,
     source_names: &std::collections::HashSet<String>,
 ) {
     let Ok(entries) = fs::read_dir(target_dir) else { return };
@@ -263,7 +280,7 @@ fn prune_orphan_skill_dirs(
         if source_names.contains(&name) {
             continue;
         }
-        let rel = format!(".agents/skills/{}", name);
+        let rel = format!("{rel_dir}/{name}");
         if !super::claude::fully_tracked(root, &path) {
             eprintln!(
                 "warning: {rel}/ has no Skill/ source but contains files never \

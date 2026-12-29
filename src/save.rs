@@ -273,6 +273,15 @@ pub(crate) fn cmd_save(message: &str, dry_run: bool, mechanical: bool) -> Outcom
         return Err(Failure::new("fatal: git add failed"));
     }
 
+    // Each active harness may refuse what is about to be committed, such as
+    // a file holding API keys (harness contract, step 7).
+    let staged: Vec<String> = Command::new("git")
+        .args(["diff", "--cached", "--name-only"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_string).collect())
+        .unwrap_or_default();
+    harness::check_before_save(&root, &staged)?;
+
     // Markdown link healing (per goodlux): staged .md renames pull every
     // inline link that pointed at the old path onto the new one — same
     // commit, every edited file named. A healer that cannot run fails the

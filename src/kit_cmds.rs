@@ -1323,7 +1323,7 @@ mod engine_gitignore_tests {
         let lines = block_lines(&got);
         assert_eq!(
             lines,
-            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
+            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".hermes/*", "!.hermes/config.yaml", "!.hermes/SOUL.md", "!.hermes/hooks/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
         );
         // .weave/ is not an engine dir — a re-emitted block must NOT
         // reintroduce it.
@@ -1438,7 +1438,7 @@ mod engine_gitignore_tests {
         let lines = block_lines(&got);
         assert_eq!(
             lines,
-            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
+            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".hermes/*", "!.hermes/config.yaml", "!.hermes/SOUL.md", "!.hermes/hooks/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
         );
         assert!(!got.contains(".weave/"), "retired entry must be dropped on rewrite");
         assert!(got.contains("keepme/"), "content before the block is preserved");
@@ -1455,7 +1455,7 @@ mod engine_gitignore_tests {
         let lines = block_lines(&got);
         assert_eq!(
             lines,
-            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
+            vec!["_ignore/", ".lex/_ignore/", ".qwen/tmp/", ".hermes/*", "!.hermes/config.yaml", "!.hermes/SOUL.md", "!.hermes/hooks/", ".pool/", ".copia/", ".horae/", ".ravel/_ignore/", ".pan/_ignore/", ".punctum/_ignore/"]
         );
         assert!(!got.contains(".weave/"));
         assert_eq!(got.matches(ENGINE_GITIGNORE_BEGIN).count(), 1);

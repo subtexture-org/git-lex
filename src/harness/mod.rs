@@ -17,7 +17,9 @@
 //! and Hermes against the same Skill/ source files.
 
 pub mod claude;
+pub(crate) mod common;
 pub mod gemini;
+pub mod hermes;
 pub mod qwen;
 
 use std::path::Path;
@@ -26,9 +28,12 @@ use git_lex::kit::read_repo_yml_substrates;
 
 /// A specific agent harness git-lex knows how to write to.
 ///
-/// To add a new substrate: add the variant here, implement a new module
-/// (e.g. `harness::hermes`), wire it into `Substrate::sync` and
-/// `Substrate::auto_detect`, and add the on-disk marker check.
+/// To add a harness: add the variant here and its names to `parse`, write
+/// its module using the shared parts in `common` (identity, hook files,
+/// settings reconciling), wire it into `sync`, `run_substrate_setup` and,
+/// if it has checks before a save, `check_before_save`, add its on-disk
+/// marker, and its ignore lines in `kit::HARNESS_SCRATCH_IGNORE`. User docs:
+/// `docs/using/harnesses.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Substrate {
     Claude,
@@ -91,9 +96,7 @@ impl Substrate {
     pub fn sync(&self, root: &Path) {
         match self {
             Substrate::Claude => claude::sync_all(root),
-            Substrate::Hermes => {
-                eprintln!("harness: hermes adapter not yet implemented (Soul/Skill, Soul/Subagent untouched on the hermes side)");
-            }
+            Substrate::Hermes => hermes::sync_all(root),
             Substrate::Gemini => gemini::sync_all(root),
             Substrate::Qwen => qwen::sync_all(root),
         }
@@ -223,9 +226,18 @@ pub fn run_substrate_setup(root: &Path, agent_name: Option<&str>) -> git_lex::Ou
             Substrate::Claude => claude::setup_substrate_claude(root, &name)?,
             Substrate::Gemini => gemini::setup_substrate_gemini(root, &name),
             Substrate::Qwen => qwen::setup_substrate_qwen(root, &name)?,
-            Substrate::Hermes => {
-                // Per-substrate identity injection not yet implemented.
-            }
+            Substrate::Hermes => hermes::setup_substrate_hermes(root, &name)?,
+        }
+    }
+    Ok(())
+}
+
+/// Step 7 of the harness contract: what must stop a save, for every active
+/// harness. `staged` is the list of paths about to be committed.
+pub fn check_before_save(root: &Path, staged: &[String]) -> git_lex::Outcome {
+    for substrate in active_substrates(root) {
+        if substrate == Substrate::Hermes {
+            hermes::check_before_save(root, staged)?;
         }
     }
     Ok(())

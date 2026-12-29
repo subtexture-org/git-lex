@@ -2524,10 +2524,19 @@ const LEX_POCKET_IGNORE: &str = ".lex/_ignore/";
 /// Any folder named `_ignore`, at any depth: every engine's pocket.
 const ANY_POCKET_IGNORE: &str = "_ignore/";
 
-/// Scratch folders a harness writes inside the repo. Qwen Code keeps logs
-/// and briefs in `.qwen/tmp/`; its committed config (`.qwen/settings.json`,
-/// `.qwen/hooks/`) sits beside it and stays tracked.
-const HARNESS_SCRATCH_IGNORE: &[&str] = &[".qwen/tmp/"];
+/// What a harness writes inside the repo that must stay on this machine.
+/// Qwen Code keeps logs and briefs in `.qwen/tmp/`; its committed config
+/// (`.qwen/settings.json`, `.qwen/hooks/`) sits beside it and stays tracked.
+/// Hermes, run with its home in `.hermes/`, puts keys, its session database
+/// and working files there and keeps adding new ones, so everything in it
+/// is ignored and only the soul's three files are let back.
+const HARNESS_SCRATCH_IGNORE: &[&str] = &[
+    ".qwen/tmp/",
+    ".hermes/*",
+    "!.hermes/config.yaml",
+    "!.hermes/SOUL.md",
+    "!.hermes/hooks/",
+];
 
 /// The ignore entries to emit for this repo's ACTUAL layout: git-lex's own
 /// pocket first, then each engine at whole-dir or narrow pocket form per the

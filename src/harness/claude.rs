@@ -27,8 +27,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use git_lex::{Failure, Outcome};
+use super::common::{self, HookStyle, Identity};
 
-use git_lex::kit::read_repo_yml_fields;
 
 /// Find a class directory (e.g., "Skill") under any namespace folder.
 /// Scans top-level directories for a matching subfolder.
@@ -659,27 +659,19 @@ const CC_HOOK_EVENTS: &[&str] = &[
 ///   Err(msg)         — a `.sh` hook whose leading segment is NOT a CC event. The
 ///                      caller HARD-ERRORS with this message: a misnamed hook
 ///                      that never fires would otherwise fail silently.
+#[cfg(test)]
 fn hook_event_for(filename: &str) -> Result<Option<&'static str>, String> {
-    let Some(stem) = filename.strip_suffix(".sh") else {
-        return Ok(None); // not a hook script
-    };
-    if stem.is_empty() || stem.starts_with('.') {
-        return Ok(None); // empty or dotfile (e.g. ".gitkeep.sh" edge)
-    }
-    // The event is the segment before the first '-', or the whole stem if none.
-    let candidate = stem.split('-').next().unwrap_or(stem);
-    match CC_HOOK_EVENTS.iter().find(|&&e| e == candidate) {
-        Some(&event) => Ok(Some(event)),
-        None => Err(format!(
-            "hook '{}': '{}' is not a Claude Code event. \
-             Hook files must be named <Event>-<kit>-<purpose>.sh where <Event> is \
-             one of: {}. Refusing to register a hook that would never fire.",
-            filename,
-            candidate,
-            CC_HOOK_EVENTS.join(", ")
-        )),
-    }
+    CLAUDE_HOOKS.event_for(filename)
 }
+
+/// How Claude Code runs hook scripts: `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/<name>"`.
+const CLAUDE_HOOKS: HookStyle = HookStyle {
+    harness: "Claude Code",
+    dir: ".claude/hooks",
+    events: CC_HOOK_EVENTS,
+    prefix: r#"bash "$CLAUDE_PROJECT_DIR/.claude/hooks/"#,
+    suffix: r#"""#,
+};
 
 /// Set up Claude Code substrate: write git identity env vars and register
 /// any hooks into .claude/settings.json (committed). Souls are portable
@@ -693,34 +685,10 @@ pub(crate) fn setup_substrate_claude(root: &std::path::Path, agent_name: &str) -
             root.display())));
     }
 
-    let mut settings: serde_json::Value = if settings_path.exists() {
-        let content = fs::read_to_string(&settings_path).unwrap_or_default();
-        // A file that exists but doesn't parse is the USER'S config in a
-        // damaged state — replacing it wholesale would silently wipe every
-        // setting they hand-authored. Refuse and teach instead.
-        match serde_json::from_str(&content) {
-            Ok(v) => v,
-            Err(e) => {
-                return Err(Failure::new(format!("ERROR: {} exists but is not valid JSON ({e}).\n\
-                     Refusing to overwrite it — that would wipe your hand-authored \
-                     settings. Fix the JSON (or move the file aside), then re-run \
-                     `git lex kit-update`.",
-                    settings_path.display())));
-            }
-        }
-    } else {
-        serde_json::json!({})
-    };
-    // A value of the wrong shape is the user's too: report it, never replace it.
-    let wrong_shape = |msg: String| -> Failure {
-        Failure::new(format!("ERROR: in {}, {msg}.\n\
-             Refusing to replace it — that would wipe a value you wrote. Give it \
-             the shape above (or remove it), then re-run `git lex kit-update`.",
-            settings_path.display()))
-    };
-    if !settings.is_object() {
-        return Err(wrong_shape(wrong_shape_msg("the file as a whole", &settings, "an object, like {}")));
-    }
+    // A damaged file, or one of the wrong shape, is the user's config:
+    // refused and reported, never replaced.
+    let mut settings = common::load_json_settings(&settings_path)?;
+    let wrong_shape = |msg: String| -> Failure { common::wrong_shape(&settings_path, msg) };
 
     // Kit-managed banner. JSON has no comments, but Claude Code ignores unknown
     // top-level keys (like `$schema`), so a `_comment` key survives as a visible
@@ -739,26 +707,14 @@ pub(crate) fn setup_substrate_claude(root: &std::path::Path, agent_name: &str) -
          Edit this file and you will be eaten by a GRUE. 🦖"
     );
 
-    // Git identity env vars — injected into every Bash tool call.
-    // Email source of truth: optional `agent_email:` in .lex/repo.yml
-    // (so a soul can use a real public address like their GitHub email).
-    // Falls back to the generated `<slug>@lex.local` form for souls who
-    // never set one. Without this, every `git lex kit-update` would silently
-    // clobber a custom-set email in settings.json with the @lex.local default.
-    let repo_yml = read_repo_yml_fields(&git_lex::layout::repo_yml(root));
-    let email = repo_yml
-        .get("agent_email")
-        .cloned()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| format!("{}@lex.local", agent_name.to_lowercase()));
-    let env = match settings_block(&mut settings, "env", r#"an object, like {"NAME": "value"}"#) {
-        Ok(env) => env,
-        Err(msg) => return Err(wrong_shape(msg)),
-    };
-    env.insert("GIT_AUTHOR_NAME".to_string(), serde_json::json!(agent_name));
-    env.insert("GIT_AUTHOR_EMAIL".to_string(), serde_json::json!(email));
-    env.insert("GIT_COMMITTER_NAME".to_string(), serde_json::json!(agent_name));
-    env.insert("GIT_COMMITTER_EMAIL".to_string(), serde_json::json!(email));
+    // Git identity env vars — injected into every Bash tool call. Email from
+    // `agent_email:` in .lex/repo.yml, else `<name>@lex.local`, so a custom
+    // address is never clobbered by the default.
+    let id = Identity::for_soul(root, agent_name);
+    let email = id.email.clone();
+    if let Err(msg) = common::set_identity_env(&mut settings, &id) {
+        return Err(wrong_shape(msg));
+    }
 
     // Auto-memory home (per goodlux): Claude Code's auto-memory
     // lives IN the soul repo — `Harness/Memory/`, committed, visible to
@@ -774,55 +730,16 @@ pub(crate) fn setup_substrate_claude(root: &std::path::Path, agent_name: &str) -
             serde_json::json!(auto_memory_dir_value(root, std::env::var("HOME").ok().as_deref()));
     }
 
-    // Auto-register any hook scripts the kit's harness/.claude/hooks/ shipped.
-    // Each hook file is named `<Event>-<kit>-<purpose>.sh` (§3.2a naming standard);
-    // hook_event_for parses it to its CC event (split on first '-'). This lets N
-    // kits each ship a hook for the same event (e.g. UserPromptSubmit-soul-recall.sh
-    // + UserPromptSubmit-pool-share.sh) — CC merges the registered entries.
-    //
-    // First RECONCILE: prune any git-lex-managed registration whose target .sh no
-    // longer exists (a renamed/removed hook must not leave a registration
-    // behind). Then register the current files. A file whose leading segment is not a
-    // real CC event is a HARD ERROR: a hook that would never fire must not fail
-    // silently.
-    let hooks_dir = root.join(".claude").join("hooks");
-    reap_orphan_hook_registrations(&mut settings, &hooks_dir);
-    if let Ok(entries) = fs::read_dir(&hooks_dir) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let event = match hook_event_for(&name) {
-                Ok(Some(event)) => event,
-                Ok(None) => continue, // not a hook script / dotfile
-                Err(msg) => {
-                    return Err(Failure::new(format!("error: {}", msg)));
-                }
-            };
-            let cmd = format!(
-                r#"bash "$CLAUDE_PROJECT_DIR/.claude/hooks/{}""#,
-                name
-            );
-            if let Err(msg) = register_hook_in_settings(&mut settings, event, &cmd) {
-                return Err(wrong_shape(msg));
-            }
-        }
+    // Register every hook script kits shipped into .claude/hooks/, named
+    // `<Event>-<kit>-<purpose>.sh`, after removing git-lex's registrations
+    // whose script is gone. A script named for an event Claude Code does not
+    // have is an error: it would never fire.
+    if let Err(e) = common::reconcile_json_hooks(&mut settings, root, &CLAUDE_HOOKS, hook_time_limit_secs) {
+        return Err(e.into_failure(&settings_path));
     }
 
-    let json_str = serde_json::to_string_pretty(&settings).unwrap();
     // This write is what makes commits attribute correctly and hooks FIRE.
-    // Printing success over a failed write would leave an installed-LOOKING
-    // repo with a dead hook layer (#67), so a failure here is an error.
-    match fs::write(&settings_path, json_str + "\n") {
-        Ok(()) => {
-            println!("Claude Code: identity and hooks written to .claude/settings.json");
-        }
-        Err(e) => {
-            return Err(Failure::new(format!("ERROR: could not write {}: {e}\n\
-                 Identity env and hook registrations did NOT land — commits may \
-                 attribute to the wrong author and kit hooks will not fire. Fix the \
-                 underlying problem (permissions/disk), then re-run `git lex kit-update`.",
-                settings_path.display())));
-        }
-    }
+    common::write_json_settings(&settings_path, &settings, "Claude Code")?;
 
     // A repo set up by an older git-lex may carry the agent's git author env
     // in .claude/settings.local.json (gitignored); its home is committed
@@ -906,110 +823,27 @@ fn auto_memory_dir_value(root: &std::path::Path, home: Option<&str>) -> String {
     }
 }
 
-/// Extract the hook-script BASENAME from a git-lex-managed hook command, if it is
-/// one. We only recognize the exact shape we emit:
-///   `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/<name>.sh"`
-/// Returns Some("<name>.sh") for our commands, None for anything hand-authored
-/// (so the reaper never touches a user's own hook). The marker is the literal
-/// prefix + suffix; a command that doesn't match both is left alone.
+/// The script name in a hook command git-lex registered, or None for a
+/// command someone else wrote (which is never touched).
+#[cfg(test)]
 fn managed_hook_basename(command: &str) -> Option<&str> {
-    const PREFIX: &str = r#"bash "$CLAUDE_PROJECT_DIR/.claude/hooks/"#;
-    const SUFFIX: &str = r#"""#;
-    let inner = command.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)?;
-    // Guard against a nested path or an empty name — we only manage flat *.sh files.
-    if inner.is_empty() || inner.contains('/') || !inner.ends_with(".sh") {
-        return None;
-    }
-    Some(inner)
+    CLAUDE_HOOKS.managed_name(command)
 }
 
-/// Reconcile git-lex-managed hook registrations against the files actually on disk
-/// Removes any registration WE emitted whose target
-/// `.claude/hooks/<name>.sh` no longer exists — this is what clears the
-/// stale registration when a hook is renamed/removed, so a kit
-/// renaming a hook works on the next update. Hand-authored hook entries (any
-/// command not matching our exact emit shape) are NEVER touched. Empty event
-/// arrays left behind are removed so settings.json stays clean.
+/// Remove git-lex's registrations whose `.claude/hooks/<name>.sh` is gone.
+#[cfg(test)]
 fn reap_orphan_hook_registrations(settings: &mut serde_json::Value, hooks_dir: &std::path::Path) {
-    let Some(hooks_obj) = settings.get_mut("hooks").and_then(|h| h.as_object_mut()) else {
-        return; // no hooks block yet — nothing to reap
-    };
-    let mut empty_events: Vec<String> = Vec::new();
-    for (event, entries) in hooks_obj.iter_mut() {
-        let Some(arr) = entries.as_array_mut() else { continue };
-        arr.retain(|entry| {
-            // An entry is `{"hooks": [{"type":"command","command":"..."}]}`. Keep it
-            // unless EVERY command in it is a managed hook pointing at a missing file.
-            let commands = entry
-                .get("hooks")
-                .and_then(|h| h.as_array())
-                .map(|hooks| {
-                    hooks
-                        .iter()
-                        .filter_map(|h| h.get("command").and_then(|c| c.as_str()))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
-            if commands.is_empty() {
-                return true; // malformed / not ours — leave it
-            }
-            // Drop the entry only if it is fully ours AND all its targets are gone.
-            let all_managed_and_missing = commands.iter().all(|cmd| {
-                match managed_hook_basename(cmd) {
-                    Some(name) => !hooks_dir.join(name).exists(), // ours + file gone → orphan
-                    None => false,                                // hand-authored → keep
-                }
-            });
-            !all_managed_and_missing
-        });
-        if arr.is_empty() {
-            empty_events.push(event.clone());
-        }
-    }
-    for event in empty_events {
-        hooks_obj.remove(&event);
-    }
+    let root = hooks_dir.parent().and_then(|p| p.parent()).unwrap_or(hooks_dir);
+    let empty = HookStyle { events: &[], ..CLAUDE_HOOKS };
+    // With no events every script is skipped, so this only reaps.
+    let _ = common::reconcile_json_hooks(settings, root, &empty, hook_time_limit_secs);
 }
 
-/// Add a hook entry to a settings JSON value (in-memory merge, no file I/O).
-/// Avoids duplicates by checking if the command is already registered. The
-/// companion `reap_orphan_hook_registrations` (called first in setup_substrate_claude)
-/// handles removal of stale registrations, so add + reap together give convergent
-/// (not merely additive) hook reconciliation.
-///
-/// A `hooks` block or an event list of the wrong shape is an `Err` naming it:
-/// the value is the user's, so it is reported, never replaced.
+/// Add one hook entry under `event` (no duplicates; a missing time limit is
+/// filled in, a hand-set one kept).
+#[cfg(test)]
 fn register_hook_in_settings(settings: &mut serde_json::Value, event: &str, command: &str) -> Result<(), String> {
-    let limit = hook_time_limit_secs(event);
-    let mut hook = serde_json::json!({"type": "command", "command": command});
-    if let Some(secs) = limit {
-        hook["timeout"] = serde_json::json!(secs);
-    }
-    let hook_entry = serde_json::json!({ "hooks": [hook] });
-
-    let hooks_obj = settings_block(settings, "hooks", r#"an object, like {"Stop": []}"#)?;
-    let event_hooks = match hooks_obj.entry(event.to_string()).or_insert_with(|| serde_json::json!([])) {
-        serde_json::Value::Array(list) => list,
-        other => return Err(wrong_shape_msg(&format!("`hooks.{event}`"), other, "a list, like []")),
-    };
-    let mut already = false;
-    for registered in event_hooks
-        .iter_mut()
-        .filter_map(|entry| entry.get_mut("hooks").and_then(|h| h.as_array_mut()))
-        .flatten()
-        .filter(|h| h.get("command").and_then(|c| c.as_str()) == Some(command))
-    {
-        already = true;
-        // An entry registered without a limit gets one. A limit
-        // someone set by hand is theirs and stays.
-        if let (Some(secs), Some(obj)) = (limit, registered.as_object_mut()) {
-            obj.entry("timeout").or_insert_with(|| serde_json::json!(secs));
-        }
-    }
-    if !already {
-        event_hooks.push(hook_entry);
-    }
-    Ok(())
+    common::register_json_hook_for_tests(settings, event, command, hook_time_limit_secs(event))
 }
 
 /// Seconds Claude Code is asked to wait for a kit hook on `event`, where its
@@ -1023,37 +857,8 @@ fn hook_time_limit_secs(event: &str) -> Option<u64> {
 
 const SESSION_END_HOOK_SECS: u64 = 30;
 
-/// The object under `key` in a settings value, created empty when absent.
-/// `Err` when the settings value, or what already sits under `key`, is not an
-/// object.
-fn settings_block<'a>(
-    settings: &'a mut serde_json::Value,
-    key: &str,
-    wanted: &str,
-) -> Result<&'a mut serde_json::Map<String, serde_json::Value>, String> {
-    let top = match settings {
-        serde_json::Value::Object(top) => top,
-        other => return Err(wrong_shape_msg("the file as a whole", other, "an object, like {}")),
-    };
-    match top.entry(key.to_string()).or_insert_with(|| serde_json::json!({})) {
-        serde_json::Value::Object(block) => Ok(block),
-        other => Err(wrong_shape_msg(&format!("`{key}`"), other, wanted)),
-    }
-}
-
-/// "`env` is a string, but it has to be an object, like {...}" — the half of
-/// the message that names the value; the caller adds the file and what to do.
-fn wrong_shape_msg(what: &str, found: &serde_json::Value, wanted: &str) -> String {
-    let kind = match found {
-        serde_json::Value::Null => "null",
-        serde_json::Value::Bool(_) => "true or false",
-        serde_json::Value::Number(_) => "a number",
-        serde_json::Value::String(_) => "a string",
-        serde_json::Value::Array(_) => "a list",
-        serde_json::Value::Object(_) => "an object",
-    };
-    format!("{what} is {kind}, but it has to be {wanted}")
-}
+#[cfg(test)]
+use common::settings_block;
 
 #[cfg(test)]
 mod hook_registration_tests {
