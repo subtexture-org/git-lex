@@ -135,10 +135,24 @@ send no origin and are unaffected.
 
 ## Who may ask
 
-gitlexd reads the mode the whole Subtexture stack shares: `auth_mode` in
-`~/.config/subtexture/config.toml`, or the `SUBTEXTURE_AUTH_MODE`
-environment variable. A change is picked up within two seconds, with no
-restart. `GET /git-lex/health` reports it as `authMode`.
+gitlexd takes the first of these that is set:
+
+1. the `SUBTEXTURE_AUTH_MODE` environment variable;
+2. `auth_mode` under `[gitlexd]` in `~/.config/subtexture/config.toml`, for
+   gitlexd alone;
+3. the top-level `auth_mode` in that file, which the whole stack shares.
+
+So this enforces gitlexd and leaves the other daemons permissive:
+
+```toml
+auth_mode = "permissive"
+
+[gitlexd]
+auth_mode = "enforced"
+```
+
+A change is picked up within two seconds, with no restart.
+`GET /git-lex/health` reports the mode as `authMode`.
 
 - **permissive** (the default, and what you have with no such file): a
   request with no token may read and sync any store. A token that is sent

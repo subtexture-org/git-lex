@@ -1,7 +1,10 @@
 //! Who may do what to a store.
 //!
-//! gitlexd runs in one of two modes, read from the shared Subtexture
-//! configuration (`auth_mode` in `config.toml`, or `SUBTEXTURE_AUTH_MODE`):
+//! gitlexd runs in one of two modes. The first of these that is set wins:
+//! `SUBTEXTURE_AUTH_MODE`, then `auth_mode` under `[gitlexd]` in the shared
+//! `config.toml`, then the top-level `auth_mode` there that every daemon
+//! reads. The `[gitlexd]` line lets gitlexd be enforced while the other
+//! daemons stay permissive.
 //!
 //! - **permissive**, the default: a caller that sends no token may read and
 //!   sync any store, as on a machine one person owns. A token that is sent
@@ -50,7 +53,7 @@ pub fn auth_mode() -> AuthMode {
     {
         return mode;
     }
-    let mode = match tessera::SubtexturePaths::from_env().and_then(|p| p.auth_mode()) {
+    let mode = match read_mode() {
         Ok(mode) => mode,
         Err(e) => {
             eprintln!("warning: the auth mode could not be read ({}); running enforced until it can", e.0);
@@ -59,6 +62,31 @@ pub fn auth_mode() -> AuthMode {
     };
     *held = Some((Instant::now(), mode));
     mode
+}
+
+/// The mode from the environment, then gitlexd's own line, then the
+/// shared line.
+fn read_mode() -> tessera::Result<AuthMode> {
+    let paths = tessera::SubtexturePaths::from_env()?;
+    let env_set = std::env::var_os("SUBTEXTURE_AUTH_MODE").is_some_and(|v| !v.to_string_lossy().trim().is_empty());
+    if !env_set
+        && let Ok(text) = std::fs::read_to_string(paths.global_config_file())
+        && let Some(mode) = own_mode_in(&text)?
+    {
+        return Ok(mode);
+    }
+    paths.auth_mode()
+}
+
+/// `auth_mode` under `[gitlexd]`, if the file has one. A file that is not
+/// TOML is left to the shared reader to report.
+fn own_mode_in(text: &str) -> tessera::Result<Option<AuthMode>> {
+    let Ok(table) = text.parse::<toml::Table>() else { return Ok(None) };
+    match table.get("gitlexd").and_then(|t| t.get("auth_mode")) {
+        None => Ok(None),
+        Some(toml::Value::String(v)) => AuthMode::parse(v).map(Some),
+        Some(other) => AuthMode::parse(&other.to_string()).map(Some),
+    }
 }
 
 /// A store as the rules need it: its two names, its first commit, and the
@@ -200,6 +228,16 @@ mod tests {
                 readable_by: readable_by.iter().map(|s| s.to_string()).collect(),
             }],
         }
+    }
+
+    #[test]
+    fn gitlexd_can_have_its_own_mode() {
+        let shared_only = "auth_mode = \"permissive\"\n[ports]\ngitlex = 7401\n";
+        assert_eq!(own_mode_in(shared_only).unwrap(), None);
+        let own = "auth_mode = \"permissive\"\n[gitlexd]\nauth_mode = \"enforced\"\n";
+        assert_eq!(own_mode_in(own).unwrap(), Some(AuthMode::Enforced));
+        assert!(own_mode_in("[gitlexd]\nauth_mode = \"enforcd\"\n").is_err());
+        assert!(own_mode_in("[gitlexd]\nauth_mode = 1\n").is_err());
     }
 
     #[test]
