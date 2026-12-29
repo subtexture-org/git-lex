@@ -168,7 +168,7 @@ pub fn active_substrates(root: &Path) -> Vec<Substrate> {
 }
 
 /// Run every active substrate's sync adapter. Called from `git lex save`
-/// and `git lex init`. Replaces the old hardcoded `sync(&root, "claude")`.
+/// and from `run_substrate_setup` (init, kit-add, kit-update, kit-remove).
 pub fn sync_all(root: &Path) {
     for substrate in active_substrates(root) {
         substrate.sync(root);
@@ -185,6 +185,10 @@ pub fn sync_all(root: &Path) {
 /// caller just collected it (init — repo.yml may not carry the line yet);
 /// None reads .lex/repo.yml.
 pub fn run_substrate_setup(root: &Path, agent_name: Option<&str>) -> git_lex::Outcome {
+    // Skills and subagents go out first, and need no identity: a kit that
+    // ships a skill should show it in every harness after kit-update, not
+    // only after the next save.
+    sync_all(root);
     // Kit-owned, substrate-independent, and not gated on identity: the
     // union of every installed kit's `.agents/hooks.json` (#40).
     let composed = git_lex::kit::compose_agents_hooks(root);

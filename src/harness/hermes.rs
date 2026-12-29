@@ -567,4 +567,23 @@ mod tests {
         assert!(root.join(".hermes/skills/example-skill/SKILL.md").is_file());
         fs::remove_dir_all(&root).ok();
     }
+
+    #[test]
+    fn the_setup_pass_kit_update_runs_also_writes_skills() {
+        let root = scratch_repo();
+        fs::write(
+            root.join(".lex/repo.yml"),
+            "agent_name: demo\nagent_email: demo@example.org\nsubstrates: [hermes]\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("Soul/Skill")).unwrap();
+        fs::write(
+            root.join("Soul/Skill/example-skill.md"),
+            "---\nsoul.Skill.description: \"Example skill\"\n---\n\n# Example\n",
+        )
+        .unwrap();
+        crate::harness::run_substrate_setup(&root, None).unwrap();
+        assert!(root.join(".hermes/skills/example-skill/SKILL.md").is_file());
+        fs::remove_dir_all(&root).ok();
+    }
 }

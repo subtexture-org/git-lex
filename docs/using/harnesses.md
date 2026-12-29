@@ -81,8 +81,11 @@ stops and says which file to fix.
 
 - **Start:** `HERMES_HOME=$PWD/.hermes hermes` in the soul repo. This points
   Hermes's home folder at `.hermes/` in the soul, in place of `~/.hermes/`.
-- **First start:** `.hermes/` has no keys yet, so Hermes asks which provider
-  and key to use. Several souls can use the same key.
+- **First start:** `.hermes/` has no model or key yet. Either answer
+  Hermes's setup prompts, or copy what you already use: the `model:` block
+  from `~/.hermes/config.yaml` into `.hermes/config.yaml`, and the provider
+  key line from `~/.hermes/.env` into `.hermes/.env`. Several souls can use
+  the same key.
 - **In the repo, committed:** `.hermes/config.yaml`, `.hermes/SOUL.md` (a
   link to the soul's `SOUL.md`, so there is one identity file) and
   `.hermes/hooks/`.
