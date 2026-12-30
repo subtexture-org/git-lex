@@ -136,27 +136,49 @@ fn link_soul_md(root: &Path) {
     }
 }
 
-/// Link `.hermes/installs` to the machine's `~/.hermes/installs`. Hermes 1.1
-/// keeps its Python dependencies under `<home>/installs/`; profiles share
-/// the machine's, but any other home must have its own, and Hermes will not
-/// start without one. The link lets the soul's home use the copy the
-/// machine's install already built. A real folder or link already there is
-/// left alone, and a machine with no `~/.hermes/installs` gets no link.
+/// What the soul's Hermes home borrows from the machine's `~/.hermes`.
+/// Hermes 1.1 keeps its Python dependencies under `<home>/installs/` and
+/// its managed Python and tools (node, ripgrep, ffmpeg) under
+/// `<home>/tools/`. Profiles share the machine's; any other home either
+/// refuses to start or builds its own copy, hundreds of MB per soul repo.
+const SHARED_WITH_MACHINE: [&str; 2] = ["installs", "tools"];
+
+/// Link `.hermes/installs` and `.hermes/tools` to the machine's copies. A
+/// machine with no copy gets no link. A real folder already there is left
+/// alone and reported, since it is a second copy the soul repo does not
+/// need.
 pub(crate) fn link_shared_installs(root: &Path) {
-    if let Some(home) = std::env::var_os("HOME") {
-        link_installs_from(root, &Path::new(&home).join(".hermes").join("installs"));
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let machine = Path::new(&home).join(".hermes");
+    for name in SHARED_WITH_MACHINE {
+        if let Some(warning) = link_from_machine(root, name, &machine.join(name)) {
+            eprintln!("warning: {warning}");
+        }
     }
 }
 
-fn link_installs_from(root: &Path, machine: &Path) {
-    let link = root.join(HOME).join("installs");
-    if link.symlink_metadata().is_ok() || !machine.is_dir() {
-        return;
+/// Make `<soul>/.hermes/<name>` a link to `machine`, or say why not.
+fn link_from_machine(root: &Path, name: &str, machine: &Path) -> Option<String> {
+    let link = root.join(HOME).join(name);
+    if !machine.is_dir() {
+        return None;
+    }
+    match link.symlink_metadata() {
+        Ok(m) if m.file_type().is_symlink() => return None,
+        Ok(_) => {
+            return Some(format!(
+                "{HOME}/{name} is a folder of its own, a second copy of what Hermes keeps in {}. \
+                 Delete {HOME}/{name} and run `git lex kit-update` to link the machine's copy.",
+                machine.display()
+            ));
+        }
+        Err(_) => {}
     }
     #[cfg(unix)]
     if let Err(e) = std::os::unix::fs::symlink(machine, &link) {
-        eprintln!("warning: could not link {HOME}/installs to {}: {e}", machine.display());
+        return Some(format!("could not link {HOME}/{name} to {}: {e}", machine.display()));
     }
+    None
 }
 
 /// Bring git-lex's keys in `config.yaml` up to date. The file is rewritten
@@ -631,20 +653,21 @@ mod tests {
     }
 
     #[test]
-    fn installs_link_to_the_machine_copy_once() {
+    fn installs_and_tools_link_to_the_machine_copy() {
         let root = scratch_repo();
         fs::create_dir_all(root.join(HOME)).unwrap();
-        let machine = root.join("machine-installs");
-        link_installs_from(&root, &machine);
-        assert!(root.join(".hermes/installs").symlink_metadata().is_err(), "no machine copy, no link");
+        let machine = root.join("machine-tools");
+        assert_eq!(link_from_machine(&root, "tools", &machine), None);
+        assert!(root.join(".hermes/tools").symlink_metadata().is_err(), "no machine copy, no link");
         fs::create_dir_all(&machine).unwrap();
-        link_installs_from(&root, &machine);
-        assert_eq!(fs::read_link(root.join(".hermes/installs")).unwrap(), machine);
-        // A folder of the soul's own is left alone.
-        fs::remove_file(root.join(".hermes/installs")).unwrap();
-        fs::create_dir_all(root.join(".hermes/installs")).unwrap();
-        link_installs_from(&root, &machine);
-        assert!(root.join(".hermes/installs").is_dir() && fs::read_link(root.join(".hermes/installs")).is_err());
+        assert_eq!(link_from_machine(&root, "tools", &machine), None);
+        assert_eq!(fs::read_link(root.join(".hermes/tools")).unwrap(), machine);
+        // A folder of the soul's own is left alone, and reported.
+        fs::remove_file(root.join(".hermes/tools")).unwrap();
+        fs::create_dir_all(root.join(".hermes/tools")).unwrap();
+        let warning = link_from_machine(&root, "tools", &machine).unwrap();
+        assert!(warning.contains(".hermes/tools is a folder of its own"), "{warning}");
+        assert!(fs::read_link(root.join(".hermes/tools")).is_err());
         fs::remove_dir_all(&root).ok();
     }
 }

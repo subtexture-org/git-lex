@@ -90,10 +90,13 @@ stops and says which file to fix.
   from `~/.hermes/config.yaml` into `.hermes/config.yaml`, and the provider
   key line from `~/.hermes/.env` into `.hermes/.env`. Several souls can use
   the same key.
-- **Dependencies:** Hermes 1.1 and later keep their Python packages under
-  `<home>/installs/` and will not start from a home without them. git-lex
-  links `.hermes/installs` to `~/.hermes/installs`, so the soul repo uses
-  the copy your Hermes install already has.
+- **Dependencies:** Hermes 1.1 and later keep their Python packages in
+  `<home>/installs/` and their managed Python and tools in `<home>/tools/`.
+  A home without them either will not start or builds its own copy,
+  hundreds of MB. git-lex links `.hermes/installs` and `.hermes/tools` to
+  the ones in `~/.hermes`, so the soul repo uses what your Hermes install
+  already has. If either is already a real folder, git-lex leaves it and
+  says so; delete it and run `git lex kit-update` to get the link.
 - **In the repo, committed:** `.hermes/config.yaml`, `.hermes/SOUL.md` (a
   link to the soul's `SOUL.md`, so there is one identity file) and
   `.hermes/hooks/`.
