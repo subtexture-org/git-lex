@@ -366,3 +366,49 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 }
+
+/// `git lex start <harness>`: run a harness from the soul repo's root with
+/// the soul's own settings.
+pub fn start(harness: &str, args: &[String]) -> git_lex::Outcome {
+    let root = git_lex::require_git_root()?;
+    git_lex::require_lex_repo(&root)?;
+    match Substrate::parse(harness) {
+        Some(Substrate::Hermes) => {
+            if !active_substrates(&root).contains(&Substrate::Hermes) {
+                return Err(git_lex::Failure::new(
+                    "Hermes is not turned on for this repo. Add `hermes` to `substrates:` in \
+                     .lex/repo.yml, run `git lex kit-update`, then start again.",
+                ));
+            }
+            let _ = std::fs::create_dir_all(root.join(hermes::HOME));
+            hermes::link_shared_installs(&root);
+            let mut cmd = std::process::Command::new("hermes");
+            cmd.args(args).current_dir(&root).env("HERMES_HOME", root.join(hermes::HOME));
+            run_in_place(cmd, "hermes")
+        }
+        Some(_) => Err(git_lex::Failure::new(format!(
+            "{harness} needs no launcher: start it in {}.",
+            root.display()
+        ))),
+        None => Err(git_lex::Failure::new(format!(
+            "unknown harness `{harness}`. `git lex start` knows: hermes."
+        ))),
+    }
+}
+
+/// Replace this process with the harness, so it owns the terminal and its
+/// exit code is the command's.
+#[cfg(unix)]
+fn run_in_place(mut cmd: std::process::Command, name: &str) -> git_lex::Outcome {
+    use std::os::unix::process::CommandExt;
+    let err = cmd.exec();
+    Err(git_lex::Failure::new(format!("could not start {name}: {err}")))
+}
+
+#[cfg(not(unix))]
+fn run_in_place(mut cmd: std::process::Command, name: &str) -> git_lex::Outcome {
+    let status = cmd
+        .status()
+        .map_err(|e| git_lex::Failure::new(format!("could not start {name}: {e}")))?;
+    std::process::exit(status.code().unwrap_or(1));
+}

@@ -88,7 +88,7 @@ const HERMES_HOOKS: HookStyle = HookStyle {
     suffix: "",
 };
 
-const HOME: &str = ".hermes";
+pub(crate) const HOME: &str = ".hermes";
 
 /// Skills go into Hermes's own home skills folder.
 pub fn sync_all(root: &Path) {
@@ -106,6 +106,7 @@ pub(crate) fn setup_substrate_hermes(root: &Path, agent_name: &str) -> Outcome {
         ))
     })?;
     link_soul_md(root);
+    link_shared_installs(root);
     reconcile_config(root)?;
     write_identity_env(root, &Identity::for_soul(root, agent_name))?;
     Ok(())
@@ -132,6 +133,29 @@ fn link_soul_md(root: &Path) {
     #[cfg(unix)]
     if let Err(e) = std::os::unix::fs::symlink(target, &link) {
         eprintln!("warning: could not link {HOME}/SOUL.md to ../SOUL.md: {e}");
+    }
+}
+
+/// Link `.hermes/installs` to the machine's `~/.hermes/installs`. Hermes 1.1
+/// keeps its Python dependencies under `<home>/installs/`; profiles share
+/// the machine's, but any other home must have its own, and Hermes will not
+/// start without one. The link lets the soul's home use the copy the
+/// machine's install already built. A real folder or link already there is
+/// left alone, and a machine with no `~/.hermes/installs` gets no link.
+pub(crate) fn link_shared_installs(root: &Path) {
+    if let Some(home) = std::env::var_os("HOME") {
+        link_installs_from(root, &Path::new(&home).join(".hermes").join("installs"));
+    }
+}
+
+fn link_installs_from(root: &Path, machine: &Path) {
+    let link = root.join(HOME).join("installs");
+    if link.symlink_metadata().is_ok() || !machine.is_dir() {
+        return;
+    }
+    #[cfg(unix)]
+    if let Err(e) = std::os::unix::fs::symlink(machine, &link) {
+        eprintln!("warning: could not link {HOME}/installs to {}: {e}", machine.display());
     }
 }
 
@@ -371,7 +395,7 @@ fn find_api_key(v: &serde_yaml::Value, at: String) -> Option<String> {
     }
 }
 
-/// Ask Hermes whether it would block `AGENTS.md` or `SOUL.md`: build the
+/// Ask Hermes whether it would drop `AGENTS.md` or `SOUL.md`: build the
 /// prompt offline (`hermes prompt-size`, no model call) and read what it
 /// appended to its log. Hermes blocks a matching file without saying so in
 /// the session, so a block stops the save here. Runs only when one of the
@@ -383,6 +407,7 @@ fn block_check(root: &Path) -> Outcome {
     if fs::read_to_string(&stamp_path).ok().as_deref() == Some(stamp.as_str()) {
         return Ok(());
     }
+    link_shared_installs(root);
     let log = root.join(HOME).join("logs").join("agent.log");
     let before = fs::metadata(&log).map(|m| m.len()).unwrap_or(0);
     let ran = Command::new("hermes")
@@ -405,7 +430,7 @@ fn block_check(root: &Path) -> Outcome {
         return Ok(());
     };
     let new = String::from_utf8_lossy(all.get(before as usize..).unwrap_or(&[])).to_string();
-    let blocked: Vec<&str> = new.lines().filter(|l| l.contains("blocked")).collect();
+    let blocked = dropped_files(&new);
     if !blocked.is_empty() {
         return Err(Failure::new(format!(
             "refusing to save: Hermes would not load an instructions file:\n  {}\n\
@@ -416,6 +441,15 @@ fn block_check(root: &Path) -> Outcome {
     }
     let _ = fs::write(&stamp_path, stamp);
     Ok(())
+}
+
+/// The log lines where Hermes dropped a context file: `Context file X
+/// blocked: <rule>`. A flagged SOUL.md in HERMES_HOME is loaded anyway and
+/// logged without that word, so it does not stop the save.
+fn dropped_files(log: &str) -> Vec<&str> {
+    log.lines()
+        .filter(|l| l.contains("Context file") && l.contains(" blocked:"))
+        .collect()
 }
 
 /// A fingerprint of the two files Hermes scans.
@@ -584,6 +618,33 @@ mod tests {
         .unwrap();
         crate::harness::run_substrate_setup(&root, None).unwrap();
         assert!(root.join(".hermes/skills/example-skill/SKILL.md").is_file());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn only_a_dropped_file_counts_as_blocked() {
+        let log = "WARNING Context file AGENTS.md blocked: identity_override\n\
+                   WARNING Context file SOUL.md matched injection pattern(s) role_pretend; \
+                   loaded anyway because it is the user's own file in HERMES_HOME\n\
+                   INFO kanban_task_blocked hook registered\n";
+        assert_eq!(dropped_files(log), vec!["WARNING Context file AGENTS.md blocked: identity_override"]);
+    }
+
+    #[test]
+    fn installs_link_to_the_machine_copy_once() {
+        let root = scratch_repo();
+        fs::create_dir_all(root.join(HOME)).unwrap();
+        let machine = root.join("machine-installs");
+        link_installs_from(&root, &machine);
+        assert!(root.join(".hermes/installs").symlink_metadata().is_err(), "no machine copy, no link");
+        fs::create_dir_all(&machine).unwrap();
+        link_installs_from(&root, &machine);
+        assert_eq!(fs::read_link(root.join(".hermes/installs")).unwrap(), machine);
+        // A folder of the soul's own is left alone.
+        fs::remove_file(root.join(".hermes/installs")).unwrap();
+        fs::create_dir_all(root.join(".hermes/installs")).unwrap();
+        link_installs_from(&root, &machine);
+        assert!(root.join(".hermes/installs").is_dir() && fs::read_link(root.join(".hermes/installs")).is_err());
         fs::remove_dir_all(&root).ok();
     }
 }

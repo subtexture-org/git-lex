@@ -83,6 +83,21 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Start a harness in this soul repo with the soul's own settings.
+    ///
+    /// `git lex start hermes` runs Hermes with HERMES_HOME set to this
+    /// repo's `.hermes/`, so it loads the soul's skills, identity and keys
+    /// rather than `~/.hermes`. Anything after the harness name is passed to
+    /// it (`git lex start hermes chat --accept-hooks`). Claude Code, Qwen
+    /// Code and Antigravity need no launcher: start them in the repo.
+    #[command(disable_help_flag = true, disable_version_flag = true)]
+    Start {
+        /// The harness to start: `hermes`.
+        harness: String,
+        /// Arguments passed to the harness unchanged.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Check this store's setup: its names and address, its kits, the
     /// pre-commit check, the machine's list of stores, and gitlexd. Changes nothing.
     /// Exits 1 when something is wrong, with one line saying what to do.
@@ -450,6 +465,7 @@ fn run(command: Commands) -> Outcome {
             Ok(())
         }
         Commands::Status { json } => status::cmd_status(json),
+        Commands::Start { harness, args } => harness::start(&harness, &args),
         Commands::Save { message, dry_run, mechanical } => save::cmd_save(&message, dry_run, mechanical),
         Commands::Query { name, params, json } => query::cmd_query(name, params, json),
         Commands::Sparql { query, json } => query::cmd_sparql(query, json),

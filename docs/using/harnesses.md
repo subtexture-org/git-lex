@@ -79,13 +79,21 @@ stops and says which file to fix.
 
 ## Hermes
 
-- **Start:** `HERMES_HOME=$PWD/.hermes hermes` in the soul repo. This points
-  Hermes's home folder at `.hermes/` in the soul, in place of `~/.hermes/`.
+- **Start:** `git lex start hermes` in the soul repo. It runs Hermes with
+  its home folder set to `.hermes/` in the soul repo, in place of
+  `~/.hermes/`, so Hermes gets the soul's skills, identity and keys.
+  Anything after `hermes` is passed on (`git lex start hermes chat`).
+  Plain `hermes` runs from `~/.hermes/` and gets none of them. The same
+  thing by hand: `HERMES_HOME=$PWD/.hermes hermes`.
 - **First start:** `.hermes/` has no model or key yet. Either answer
   Hermes's setup prompts, or copy what you already use: the `model:` block
   from `~/.hermes/config.yaml` into `.hermes/config.yaml`, and the provider
   key line from `~/.hermes/.env` into `.hermes/.env`. Several souls can use
   the same key.
+- **Dependencies:** Hermes 1.1 and later keep their Python packages under
+  `<home>/installs/` and will not start from a home without them. git-lex
+  links `.hermes/installs` to `~/.hermes/installs`, so the soul repo uses
+  the copy your Hermes install already has.
 - **In the repo, committed:** `.hermes/config.yaml`, `.hermes/SOUL.md` (a
   link to the soul's `SOUL.md`, so there is one identity file) and
   `.hermes/hooks/`.
@@ -112,10 +120,12 @@ stops and says which file to fix.
 - **Before a save**, git-lex refuses when:
   - `config.yaml` holds a value under `api_key` (keys go in `.env`);
   - `.hermes/.env` or `.hermes/auth.json` is staged;
-  - Hermes would block `AGENTS.md` or `SOUL.md`. Hermes drops a whole
-    instructions file when a line looks like a prompt injection, without
-    saying so in the session. git-lex asks Hermes (`hermes prompt-size`, no
-    model call) whenever either file changed, and names the line.
+  - Hermes would drop `AGENTS.md`. Hermes leaves out a whole project
+    file when a line looks like a prompt injection, without saying so in
+    the session. git-lex asks Hermes (`hermes prompt-size`, no model call)
+    whenever `AGENTS.md` or `SOUL.md` changed, and names the line. Hermes
+    1.1 and later load a flagged `SOUL.md` from the home folder anyway, so
+    only older versions stop a save for it.
 - **Watch for:** Hermes loads one project file: `HERMES.md`, else
   `AGENTS.md`. Do not add a `HERMES.md`; it would hide `AGENTS.md`.
 
